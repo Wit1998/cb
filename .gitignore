@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual envs
+.venv/
+venv/
+env/
+ENV/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.egg
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project runtime state
+/tmp/cbm_*
+*.pid
+*.log
+cbm_requests.ndjson
+cbm_requests_*.ndjson
+cbm_requests_*.csv
+
+# 隐藏的私有配置（如有）
+.env
+.env.local
+secrets.*

@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CodeBuddy 上行流量监控</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #161b22;
+      --panel-2: #1c232c;
+      --border: #2a313c;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --good: #3fb950;
+      --warn: #d29922;
+      --bad: #f85149;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      font-size: 13px;
+    }
+    header {
+      display: flex; align-items: center; gap: 16px;
+      padding: 10px 20px; border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    header h1 { font-size: 15px; font-weight: 600; margin: 0; }
+    header .status { font-size: 12px; color: var(--muted); }
+    header .status .dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--bad); margin-right: 6px; vertical-align: middle;
+    }
+    header .status.online .dot { background: var(--good); box-shadow: 0 0 6px var(--good); }
+    .tabs { display: flex; gap: 4px; margin-left: 18px; }
+    .tab {
+      padding: 6px 14px; border-radius: 6px; cursor: pointer;
+      color: var(--muted); font-size: 12px; user-select: none;
+    }
+    .tab.active { background: var(--panel-2); color: var(--text); }
+    .filters {
+      margin-left: auto; display: flex; gap: 10px; align-items: center;
+    }
+    .filters input {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 6px 10px; font-size: 12px; width: 220px;
+      outline: none;
+    }
+    .filters input:focus { border-color: var(--accent); }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.danger { color: var(--bad); border-color: var(--bad); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    main { height: calc(100vh - 49px); overflow: hidden; }
+    .view { display: none; height: 100%; }
+    .view.active { display: grid; }
+
+    /* === Tab1: 实时流量 === */
+    #view-traffic {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: auto auto 1fr;
+      gap: 12px; padding: 12px;
+    }
+    .stats-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+      grid-column: span 2;
+    }
+    .stat {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 14px;
+    }
+    .stat .label { font-size: 11px; color: var(--muted); }
+    .stat .value { font-size: 22px; font-weight: 600; margin-top: 4px; }
+    .stat .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px 14px;
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .card h2 {
+      margin: 0 0 8px 0; font-size: 12px; font-weight: 600;
+      color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .chart-wrap { flex: 1; min-height: 0; position: relative; }
+
+    table {
+      width: 100%; border-collapse: collapse; font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      text-align: left; padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    th {
+      font-weight: 500; color: var(--muted);
+      position: sticky; top: 0; background: var(--panel); z-index: 1;
+    }
+    tr:hover td { background: var(--panel-2); }
+    tr.clickable { cursor: pointer; }
+    .table-wrap { overflow: auto; flex: 1; min-height: 0; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .pname { color: var(--accent); }
+    .sni { color: var(--good); }
+    .ip { color: var(--muted); font-family: ui-monospace, Menlo, monospace; }
+    .path { color: var(--text); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
+    .bar {
+      display: inline-block; height: 4px; background: var(--accent);
+      border-radius: 2px; vertical-align: middle; margin-right: 6px; max-width: 80px;
+    }
+    .pill {
+      display: inline-block; font-size: 10px; padding: 1px 6px;
+      border-radius: 8px; background: var(--panel-2); color: var(--muted);
+      margin-left: 6px;
+    }
+    .pill.hot { background: rgba(248,81,73,0.15); color: var(--bad); }
+    .pill.method-POST { background: rgba(88,166,255,0.18); color: var(--accent); }
+    .pill.method-GET { background: rgba(63,185,80,0.18); color: var(--good); }
+    .pill.method-PUT,
+    .pill.method-PATCH { background: rgba(210,153,34,0.18); color: var(--warn); }
+    .pill.method-DELETE { background: rgba(248,81,73,0.18); color: var(--bad); }
+    .pill.status-2 { color: var(--good); }
+    .pill.status-3 { color: var(--warn); }
+    .pill.status-4,
+    .pill.status-5 { color: var(--bad); }
+
+    /* === Tab2: HTTPS 解密 === */
+    #view-proxy {
+      grid-template-columns: 320px 1fr;
+      grid-template-rows: auto 1fr;
+      gap: 12px; padding: 12px;
+    }
+    .proxy-bar {
+      grid-column: span 2;
+      display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 14px;
+    }
+    .proxy-bar .label { color: var(--muted); font-size: 11px; }
+    .proxy-bar input, .proxy-bar select {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 5px 8px; font-size: 12px; outline: none;
+    }
+    .proxy-bar input:focus { border-color: var(--accent); }
+    .proxy-bar .sep { width: 1px; height: 20px; background: var(--border); }
+    .proxy-bar .badge {
+      font-size: 11px; padding: 2px 8px; border-radius: 10px;
+      background: var(--panel-2); color: var(--muted);
+    }
+    .proxy-bar .badge.running { background: rgba(63,185,80,0.18); color: var(--good); }
+    .proxy-bar .badge.error { background: rgba(248,81,73,0.18); color: var(--bad); }
+
+    /* 详情抽屉 */
+    .drawer {
+      position: fixed; top: 0; right: 0; bottom: 0;
+      width: min(720px, 92vw);
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      box-shadow: -8px 0 24px rgba(0,0,0,0.4);
+      transform: translateX(100%);
+      transition: transform 0.18s ease-out;
+      display: flex; flex-direction: column;
+      z-index: 50;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer header {
+      flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .drawer .close-btn { margin-left: auto; }
+    .drawer .body {
+      flex: 1; overflow: auto; padding: 14px 18px;
+      font-size: 12.5px;
+    }
+    .kv {
+      display: grid; grid-template-columns: 130px 1fr;
+      gap: 4px 12px; margin-bottom: 14px;
+    }
+    .kv .k { color: var(--muted); }
+    .kv .v { word-break: break-all; }
+    pre.code {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 10px 12px;
+      font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+      max-height: 50vh; overflow: auto; white-space: pre-wrap; word-break: break-all;
+      margin: 4px 0 14px;
+    }
+    .drawer h3 { font-size: 11px; color: var(--muted); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+      opacity: 0; pointer-events: none; transition: opacity 0.18s;
+      z-index: 40;
+    }
+    .backdrop.open { opacity: 1; pointer-events: auto; }
+
+    .empty {
+      color: var(--muted); text-align: center; padding: 30px 10px; font-size: 12px;
+    }
+    .empty code {
+      display: inline-block; background: var(--panel-2); padding: 2px 6px;
+      border-radius: 4px; margin: 0 2px;
+    }
+
+    footer {
+      display: none; /* 节省空间，状态在头部已显示 */
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🛰 CodeBuddy 流量监控</h1>
+    <span id="status" class="status"><span class="dot"></span><span id="status-text">连接中…</span></span>
+    <div class="tabs">
+      <div class="tab active" data-view="traffic">实时流量</div>
+      <div class="tab" data-view="proxy">HTTPS 解密</div>
+    </div>
+    <div class="filters">
+      <input id="filter" placeholder="按进程名过滤（code,buddy,node）" />
+    </div>
+  </header>
+
+  <main>
+    <!-- ============== Tab 1: 实时流量 ============== -->
+    <section id="view-traffic" class="view active">
+      <div class="stats-grid">
+        <div class="stat">
+          <div class="label">当前上行速率</div>
+          <div class="value" id="cur-rate">0 KB/s</div>
+          <div class="sub" id="cur-rate-sub">peak: 0 KB/s</div>
+        </div>
+        <div class="stat">
+          <div class="label">累计上行（自启动）</div>
+          <div class="value" id="total-up">0 B</div>
+          <div class="sub">全局所有进程</div>
+        </div>
+        <div class="stat">
+          <div class="label">活跃连接数</div>
+          <div class="value" id="conn-count">0</div>
+          <div class="sub" id="conn-count-sub">最近 30s 有上行</div>
+        </div>
+        <div class="stat">
+          <div class="label">命中过滤的进程上行</div>
+          <div class="value" id="match-rate">0 KB/s</div>
+          <div class="sub" id="match-rate-sub">accumulate: 0 B</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>实时上行速率（KB/s · 60s）</h2>
+        <div class="chart-wrap"><canvas id="chart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h2>按目标域名 / IP 聚合（Top）</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>目标</th>
+                <th class="num">速率</th>
+                <th class="num">累计</th>
+                <th>来源进程</th>
+              </tr>
+            </thead>
+            <tbody id="tbl-host"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: span 2;">
+        <h2>原始连接（按当前秒上行降序）</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>PID</th>
+                <th>进程</th>
+                <th>SNI / 域名</th>
+                <th>远端</th>
+                <th class="num">速率</th>
+                <th class="num">累计上行</th>
+                <th class="num">包数</th>
+              </tr>
+            </thead>
+            <tbody id="tbl-flow"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============== Tab 2: HTTPS 解密 ============== -->
+    <section id="view-proxy" class="view">
+      <div class="proxy-bar">
+        <span class="label">代理状态</span>
+        <span id="proxy-badge" class="badge">未启动</span>
+        <span class="sep"></span>
+
+        <span class="label">监听端口</span>
+        <input id="proxy-port" type="number" value="8080" style="width:80px" />
+        <span class="label">域名关键词</span>
+        <input id="proxy-keywords" value="codebuddy,tencent,claude,openai,anthropic,llm,copilot,sentry" style="width:340px" />
+        <button id="btn-start" class="primary">启动代理</button>
+        <button id="btn-stop" class="danger" disabled>停止代理</button>
+
+        <span class="sep"></span>
+        <span class="label">系统代理</span>
+        <select id="net-service" style="width:160px"><option>Wi-Fi</option></select>
+        <button id="btn-sysproxy-on">设为系统代理</button>
+        <button id="btn-sysproxy-off">关闭系统代理</button>
+
+        <span class="sep"></span>
+        <span class="label">已捕获</span>
+        <span id="proxy-stats" class="badge">0 reqs · 上行 0 B</span>
+      </div>
+
+      <div class="card">
+        <h2>按 Host 聚合（点击展开 path）</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Host</th>
+                <th class="num">Reqs</th>
+                <th class="num">上行</th>
+                <th class="num">下行</th>
+              </tr>
+            </thead>
+            <tbody id="tbl-proxy-host"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          请求列表（实时 · 点行查看请求体）
+          <span style="margin-left:auto; display:flex; gap:6px">
+            <input id="req-search" placeholder="搜索 host / path / 类型…"
+                   style="background:var(--panel-2); color:var(--text); border:1px solid var(--border);
+                          border-radius:6px; padding:3px 8px; font-size:11px; width:180px; outline:none" />
+            <button id="btn-export-ndjson" title="导出完整 NDJSON（包含 headers/body 预览）">⬇ NDJSON</button>
+            <button id="btn-export-csv" title="导出 CSV（仅元数据，可用 Excel 打开）">⬇ CSV</button>
+            <button id="btn-clear-list" title="清空当前页面缓存（不影响磁盘日志）">清空</button>
+          </span>
+        </h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:70px">时间</th>
+                <th>方法</th>
+                <th>状态</th>
+                <th>类型</th>
+                <th>Host</th>
+                <th>Path</th>
+                <th class="num">上行</th>
+                <th class="num">下行</th>
+                <th class="num">耗时</th>
+              </tr>
+            </thead>
+            <tbody id="tbl-proxy-req">
+              <tr><td colspan="9"><div class="empty" id="proxy-empty">
+                启动代理后，把 IDE 的 HTTP 代理设为 <code>http://127.0.0.1:8080</code>，
+                并信任 mitmproxy 根证书 <code>~/.mitmproxy/mitmproxy-ca-cert.pem</code> 后即可看到请求。
+              </div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 请求详情抽屉 -->
+  <div class="backdrop" id="backdrop"></div>
+  <aside class="drawer" id="drawer">
+    <header>
+      <strong style="font-size:13px">请求详情</strong>
+      <span id="drw-method" class="pill"></span>
+      <span id="drw-status" class="pill"></span>
+      <button id="drw-copy-curl" style="margin-left:auto" title="把这条请求复制为 cURL 命令">复制 cURL</button>
+      <button class="close-btn" id="drw-close">关闭</button>
+    </header>
+    <div class="body" id="drw-body"></div>
+  </aside>
+
+<script>
+// ============================================================
+// 通用工具
+// ============================================================
+function fmtBytes(n) {
+  if (n == null) return '-';
+  if (n < 1024) return n + " B";
+  if (n < 1024*1024) return (n/1024).toFixed(1) + " KB";
+  if (n < 1024*1024*1024) return (n/1024/1024).toFixed(2) + " MB";
+  return (n/1024/1024/1024).toFixed(2) + " GB";
+}
+function fmtRate(bps) {
+  if (bps < 1024) return bps + " B/s";
+  if (bps < 1024*1024) return (bps/1024).toFixed(1) + " KB/s";
+  return (bps/1024/1024).toFixed(2) + " MB/s";
+}
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+function timeStr(ts) {
+  return new Date((ts || 0) * 1000).toTimeString().slice(0, 8);
+}
+
+// ============================================================
+// Tabs
+// ============================================================
+document.querySelectorAll('.tab').forEach(t => {
+  t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('view-' + t.dataset.view).classList.add('active');
+  });
+});
+
+// ============================================================
+// Tab 1: 实时流量
+// ============================================================
+const ctx = document.getElementById('chart').getContext('2d');
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { label: '全局上行 (KB/s)', data: [], borderColor: '#8b949e',
+        backgroundColor: 'rgba(139,148,158,0.08)', borderWidth: 1.5,
+        tension: 0.3, pointRadius: 0, fill: true },
+      { label: '命中过滤进程 (KB/s)', data: [], borderColor: '#58a6ff',
+        backgroundColor: 'rgba(88,166,255,0.15)', borderWidth: 2,
+        tension: 0.3, pointRadius: 0, fill: true }
+    ]
+  },
+  options: {
+    animation: false, responsive: true, maintainAspectRatio: false,
+    interaction: { intersect: false, mode: 'index' },
+    plugins: {
+      legend: { labels: { color: '#e6edf3', boxWidth: 12, font: { size: 11 } } },
+      tooltip: { backgroundColor: '#161b22', borderColor: '#2a313c', borderWidth: 1 }
+    },
+    scales: {
+      x: { ticks: { color: '#8b949e', maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.04)' } },
+      y: { ticks: { color: '#8b949e', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.04)' }, beginAtZero: true }
+    }
+  }
+});
+
+const MAX_POINTS = 60;
+let peakRate = 0, matchTotal = 0;
+const filterEl = document.getElementById('filter');
+filterEl.value = localStorage.getItem('cbm_filter') || 'code,buddy,node,helper';
+filterEl.addEventListener('input', () => localStorage.setItem('cbm_filter', filterEl.value));
+
+function getKeywords() {
+  return filterEl.value.split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+}
+function pnameMatched(pname) {
+  const kws = getKeywords();
+  if (!kws.length) return true;
+  const lower = (pname || '').toLowerCase();
+  return kws.some(k => lower.includes(k));
+}
+
+function renderTraffic(snap) {
+  const flows = snap.flows || [];
+  const matchedFlows = flows.filter(f => pnameMatched(f.pname));
+  const globalBps = snap.window_up_bps || 0;
+  const matchedBps = matchedFlows.reduce((s, f) => s + (f.up_bps || 0), 0);
+  matchTotal += matchedBps;
+  if (matchedBps > peakRate) peakRate = matchedBps;
+
+  document.getElementById('cur-rate').textContent = fmtRate(globalBps);
+  document.getElementById('cur-rate-sub').textContent = `peak(filtered): ${fmtRate(peakRate)}`;
+  document.getElementById('total-up').textContent = fmtBytes(snap.total_up_bytes || 0);
+  document.getElementById('conn-count').textContent = flows.length;
+  document.getElementById('conn-count-sub').textContent = `命中过滤: ${matchedFlows.length}`;
+  document.getElementById('match-rate').textContent = fmtRate(matchedBps);
+  document.getElementById('match-rate-sub').textContent = `accumulate: ${fmtBytes(matchTotal)}`;
+
+  const label = timeStr(snap.ts);
+  const lbls = chart.data.labels;
+  const d0 = chart.data.datasets[0].data;
+  const d1 = chart.data.datasets[1].data;
+  lbls.push(label);
+  d0.push(+(globalBps / 1024).toFixed(2));
+  d1.push(+(matchedBps / 1024).toFixed(2));
+  if (lbls.length > MAX_POINTS) { lbls.shift(); d0.shift(); d1.shift(); }
+  chart.update('none');
+
+  // 按域名聚合
+  const hostAgg = new Map();
+  for (const f of matchedFlows) {
+    const key = f.sni || f.raddr.split(':')[0];
+    if (!hostAgg.has(key)) hostAgg.set(key, { host: key, bps: 0, total: 0, procs: new Set() });
+    const a = hostAgg.get(key);
+    a.bps += f.up_bps || 0;
+    a.total += f.up_bytes || 0;
+    a.procs.add(f.pname);
+  }
+  const hostRows = [...hostAgg.values()].sort((a, b) => b.bps - a.bps).slice(0, 30);
+  const maxBps = hostRows[0]?.bps || 1;
+  const tblHost = document.getElementById('tbl-host');
+  tblHost.innerHTML = hostRows.map(r => `
+    <tr>
+      <td><span class="bar" style="width:${Math.max(2, (r.bps/maxBps)*80)}px"></span>
+        <span class="${r.host.includes('.') && !/^\d/.test(r.host) ? 'sni' : 'ip'}">${escapeHtml(r.host || '(no sni)')}</span></td>
+      <td class="num">${fmtRate(r.bps)}</td>
+      <td class="num">${fmtBytes(r.total)}</td>
+      <td><span class="pname">${escapeHtml([...r.procs].join(', '))}</span></td>
+    </tr>
+  `).join('') || `<tr><td colspan="4" class="empty">无匹配进程的上行流量</td></tr>`;
+
+  const flowRows = matchedFlows.slice(0, 50);
+  const tblFlow = document.getElementById('tbl-flow');
+  tblFlow.innerHTML = flowRows.map(f => `
+    <tr>
+      <td class="ip">${f.pid || '-'}</td>
+      <td class="pname">${escapeHtml(f.pname || 'unknown')}</td>
+      <td class="sni">${escapeHtml(f.sni) || '<span class="ip">-</span>'}</td>
+      <td class="ip">${escapeHtml(f.raddr)}</td>
+      <td class="num">${fmtRate(f.up_bps)} ${f.up_bps > 50*1024 ? '<span class="pill hot">HOT</span>' : ''}</td>
+      <td class="num">${fmtBytes(f.up_bytes)}</td>
+      <td class="num">${f.pkts}</td>
+    </tr>
+  `).join('') || `<tr><td colspan="7" class="empty">无匹配进程</td></tr>`;
+}
+
+let wsTraffic;
+function connectTraffic() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  wsTraffic = new WebSocket(`${proto}://${location.host}/ws`);
+  const statusEl = document.getElementById('status');
+  const statusTextEl = document.getElementById('status-text');
+  wsTraffic.onopen = () => { statusEl.classList.add('online'); statusTextEl.textContent = '已连接'; };
+  wsTraffic.onclose = () => {
+    statusEl.classList.remove('online'); statusTextEl.textContent = '断开，2s 后重连…';
+    setTimeout(connectTraffic, 2000);
+  };
+  wsTraffic.onerror = () => wsTraffic.close();
+  wsTraffic.onmessage = (e) => {
+    try { renderTraffic(JSON.parse(e.data)); } catch (err) { console.error(err); }
+  };
+}
+connectTraffic();
+
+// ============================================================
+// Tab 2: HTTPS 解密
+// ============================================================
+const reqs = []; // 全部已收到的请求记录（最新的在末尾）
+const REQ_LIMIT = 1000;
+
+function methodPill(m) {
+  return `<span class="pill method-${m}">${escapeHtml(m)}</span>`;
+}
+function statusPill(s) {
+  if (s == null) return '';
+  const cls = 'status-' + Math.floor(s / 100);
+  return `<span class="pill ${cls}">${s}</span>`;
+}
+
+function renderProxyTable() {
+  const tbody = document.getElementById('tbl-proxy-req');
+  if (!reqs.length) {
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty" id="proxy-empty">
+      启动代理后，把 IDE 的 HTTP 代理设为 <code>http://127.0.0.1:8080</code>，
+      并信任 mitmproxy 根证书 <code>~/.mitmproxy/mitmproxy-ca-cert.pem</code> 后即可看到请求。
+    </div></td></tr>`;
+    return;
+  }
+  // 倒序展示最新 300 条
+  const slice = reqs.slice(-300).reverse();
+  tbody.innerHTML = slice.map(r => {
+    const itp = interpret(r);
+    const meta = KIND_META[itp.kind] || KIND_META.unknown;
+    const kindTag = `<span class="pill" style="color:${meta.color};border:1px solid ${meta.color}33;background:${meta.color}14">${meta.label}</span>`;
+    return `
+    <tr class="clickable" data-id="${r.id}">
+      <td class="ip">${timeStr(r.ts)}</td>
+      <td>${methodPill(r.method)}</td>
+      <td>${statusPill(r.status)}</td>
+      <td>${kindTag}</td>
+      <td class="sni">${escapeHtml(r.host)}</td>
+      <td class="path" title="${escapeHtml(r.url)}">${escapeHtml(r.path)}${r.query ? '<span class="ip">?…</span>' : ''}</td>
+      <td class="num">${fmtBytes(r.req_size)}${r.req_size > 100*1024 ? ' <span class="pill hot">BIG</span>' : ''}</td>
+      <td class="num">${fmtBytes(r.resp_size)}</td>
+      <td class="num">${r.duration_ms == null ? '-' : r.duration_ms + ' ms'}</td>
+    </tr>
+  `;}).join('');
+  tbody.querySelectorAll('tr.clickable').forEach(tr => {
+    tr.addEventListener('click', () => openDrawer(+tr.dataset.id));
+  });
+}
+
+function renderProxyHosts(hosts) {
+  const tbody = document.getElementById('tbl-proxy-host');
+  if (!hosts.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="empty">暂无数据</td></tr>`;
+    return;
+  }
+  const max = hosts[0].up || 1;
+  tbody.innerHTML = hosts.map(h => `
+    <tr>
+      <td>
+        <span class="bar" style="width:${Math.max(2, (h.up/max)*80)}px"></span>
+        <span class="sni">${escapeHtml(h.host)}</span>
+        <div class="ip" style="font-size:10.5px; margin-top:2px; white-space:normal">
+          ${h.paths.slice(0,5).map(p => escapeHtml(p)).join(' · ')}${h.paths_count > 5 ? ' …' : ''}
+        </div>
+      </td>
+      <td class="num">${h.count}</td>
+      <td class="num">${fmtBytes(h.up)}</td>
+      <td class="num">${fmtBytes(h.down)}</td>
+    </tr>
+  `).join('');
+}
+
+function updateProxyStatus(st) {
+  const badge = document.getElementById('proxy-badge');
+  const btnStart = document.getElementById('btn-start');
+  const btnStop = document.getElementById('btn-stop');
+  badge.classList.remove('running', 'error');
+  if (st.status === 'running') {
+    badge.textContent = `运行中 :${st.port}`;
+    badge.classList.add('running');
+    btnStart.disabled = true; btnStop.disabled = false;
+  } else if (st.status === 'starting') {
+    badge.textContent = '启动中…';
+    btnStart.disabled = true; btnStop.disabled = true;
+  } else if (st.status === 'error') {
+    badge.textContent = '错误: ' + (st.error || '');
+    badge.classList.add('error');
+    btnStart.disabled = false; btnStop.disabled = true;
+  } else {
+    badge.textContent = '未启动';
+    btnStart.disabled = false; btnStop.disabled = true;
+  }
+  if (st.stats) {
+    document.getElementById('proxy-stats').textContent =
+      `${st.stats.total_count} reqs · 上行 ${fmtBytes(st.stats.total_up)} · 下行 ${fmtBytes(st.stats.total_down)}`;
+  }
+}
+
+let wsProxy;
+function connectProxy() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  wsProxy = new WebSocket(`${proto}://${location.host}/ws/requests`);
+  wsProxy.onclose = () => setTimeout(connectProxy, 2000);
+  wsProxy.onerror = () => wsProxy.close();
+  wsProxy.onmessage = (e) => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'items' && msg.items?.length) {
+        for (const it of msg.items) reqs.push(it);
+        if (reqs.length > REQ_LIMIT) reqs.splice(0, reqs.length - REQ_LIMIT);
+        renderProxyTable();
+      }
+      if (msg.status) updateProxyStatus(msg.status);
+    } catch (err) { console.error(err); }
+  };
+}
+connectProxy();
+
+// 定期刷新 host 聚合
+async function refreshHosts() {
+  try {
+    const r = await fetch('/api/proxy/by-host');
+    const j = await r.json();
+    renderProxyHosts(j.hosts || []);
+  } catch {}
+}
+setInterval(refreshHosts, 2000);
+refreshHosts();
+
+// 控制按钮
+document.getElementById('btn-start').addEventListener('click', async () => {
+  const port = +document.getElementById('proxy-port').value || 8080;
+  const keywords = document.getElementById('proxy-keywords').value
+    .split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  const r = await fetch('/api/proxy/start', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ port, keywords }),
+  });
+  updateProxyStatus(await r.json());
+});
+document.getElementById('btn-stop').addEventListener('click', async () => {
+  const r = await fetch('/api/proxy/stop', { method: 'POST' });
+  updateProxyStatus(await r.json());
+});
+document.getElementById('proxy-keywords').addEventListener('change', async (e) => {
+  const keywords = e.target.value.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  await fetch('/api/proxy/keywords', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ keywords }),
+  });
+});
+
+// 系统代理
+async function loadServices() {
+  try {
+    const r = await fetch('/api/system-proxy/services');
+    const j = await r.json();
+    const sel = document.getElementById('net-service');
+    if (j.services?.length) {
+      sel.innerHTML = j.services.map(s => `<option>${escapeHtml(s)}</option>`).join('');
+      const saved = localStorage.getItem('cbm_net_svc');
+      if (saved && j.services.includes(saved)) sel.value = saved;
+    }
+  } catch {}
+}
+loadServices();
+document.getElementById('net-service').addEventListener('change', e => {
+  localStorage.setItem('cbm_net_svc', e.target.value);
+});
+async function setSysProxy(enable) {
+  const service = document.getElementById('net-service').value || 'Wi-Fi';
+  const port = +document.getElementById('proxy-port').value || 8080;
+  const r = await fetch('/api/system-proxy', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ service, enable, port }),
+  });
+  const j = await r.json();
+  if (!j.ok) alert('设置失败: ' + (j.error || '需要 sudo 启动 server.py'));
+  else alert(enable ? '系统代理已开启 → ' + service : '系统代理已关闭 → ' + service);
+}
+document.getElementById('btn-sysproxy-on').addEventListener('click', () => setSysProxy(true));
+document.getElementById('btn-sysproxy-off').addEventListener('click', () => setSysProxy(false));
+
+// 初次拉一次状态
+fetch('/api/proxy/status').then(r => r.json()).then(updateProxyStatus);
+
+// ============================================================
+// 详情抽屉
+// ============================================================
+const drawer = document.getElementById('drawer');
+const backdrop = document.getElementById('backdrop');
+function closeDrawer() {
+  drawer.classList.remove('open');
+  backdrop.classList.remove('open');
+}
+backdrop.addEventListener('click', closeDrawer);
+document.getElementById('drw-close').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+
+function tryPrettyJSON(s) {
+  if (!s) return s;
+  const t = s.trim();
+  if (t.startsWith('{') || t.startsWith('[')) {
+    try { return JSON.stringify(JSON.parse(t), null, 2); } catch {}
+  }
+  // SSE / NDJSON
+  if (t.includes('\ndata:') || t.split('\n').filter(Boolean).every(l => {
+    try { JSON.parse(l); return true; } catch { return false; }
+  })) {
+    return t;
+  }
+  return s;
+}
+
+// ============================================================
+// 智能解读：根据 path + body 自动识别接口类型与用途
+// ============================================================
+function tryParseJSON(s) {
+  if (!s) return null;
+  const t = s.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return null;
+  try { return JSON.parse(t); } catch { return null; }
+}
+function approxTokens(s) {
+  // 粗估：英文 ~4 char/token；中文 ~1.5 char/token；混合取 3
+  return s ? Math.round(s.length / 3) : 0;
+}
+function deepStrLen(o) {
+  if (o == null) return 0;
+  if (typeof o === 'string') return o.length;
+  if (typeof o === 'number' || typeof o === 'boolean') return 0;
+  let n = 0;
+  if (Array.isArray(o)) { for (const x of o) n += deepStrLen(x); return n; }
+  if (typeof o === 'object') { for (const k in o) n += deepStrLen(o[k]); return n; }
+  return 0;
+}
+
+/**
+ * 返回结构 { kind, title, summary, bullets:[], hints:[] }
+ * kind 决定颜色：'llm-chat' | 'llm-stream' | 'embedding' | 'completion'
+ *               | 'telemetry' | 'auth' | 'index' | 'sentry' | 'ide' | 'unknown'
+ */
+function interpret(req) {
+  const url = req.url || '';
+  const path = (req.path || '').toLowerCase();
+  const host = (req.host || '').toLowerCase();
+  const ct = (req.req_content_type || '').toLowerCase();
+  const respCt = (req.resp_content_type || '').toLowerCase();
+  const body = req.req_body_preview || '';
+  const json = tryParseJSON(body);
+  const reqKB = (req.req_size / 1024).toFixed(1);
+  const out = { kind: 'unknown', title: '未知接口', summary: '', bullets: [], hints: [] };
+
+  // ---------- 1. LLM 对话类 ----------
+  const isChat = /\/(chat|messages|completions|generate|invoke|converse|inference)\b/.test(path)
+              || /chat\/completions/.test(path)
+              || (json && Array.isArray(json.messages));
+  if (isChat) {
+    const isStream = json?.stream === true || respCt.includes('event-stream');
+    out.kind = isStream ? 'llm-stream' : 'llm-chat';
+    out.title = isStream ? 'LLM 对话（流式）' : 'LLM 对话';
+
+    const msgs = json?.messages || json?.input?.messages || [];
+    const tools = json?.tools || json?.functions || [];
+    const sys = json?.system || msgs.find(m => m?.role === 'system');
+    const lastUser = [...msgs].reverse().find(m => m?.role === 'user');
+    const totalChars = deepStrLen(msgs);
+    const toolsChars = deepStrLen(tools);
+    const sysChars = deepStrLen(sys);
+
+    out.summary = `这是一次 ${isStream ? '流式' : '常规'} LLM 调用，${reqKB} KB 上行包含「完整对话历史 + 系统提示词 + 工具定义」，每发一句话都会整体重传。`;
+
+    out.bullets.push(`模型: <code>${escapeHtml(json?.model || '(未指定)')}</code>`);
+    out.bullets.push(`消息数: <b>${msgs.length}</b> 条 · 累计字符 ≈ ${totalChars.toLocaleString()} (≈ ${approxTokens(JSON.stringify(msgs)).toLocaleString()} tokens)`);
+    if (tools.length) {
+      out.bullets.push(`工具(tools)定义: <b>${tools.length}</b> 个 · ${toolsChars.toLocaleString()} 字符 (占 ${(toolsChars/Math.max(totalChars+toolsChars,1)*100).toFixed(0)}%)`);
+    }
+    if (sysChars) out.bullets.push(`系统提示: ${sysChars.toLocaleString()} 字符`);
+    if (json?.max_tokens) out.bullets.push(`max_tokens: ${json.max_tokens}`);
+    if (json?.temperature != null) out.bullets.push(`temperature: ${json.temperature}`);
+    if (lastUser) {
+      const txt = typeof lastUser.content === 'string'
+        ? lastUser.content
+        : JSON.stringify(lastUser.content);
+      out.bullets.push(`最近一条 user 消息预览: <span class="ip">${escapeHtml(txt.slice(0, 120))}${txt.length>120?'…':''}</span>`);
+    }
+
+    out.hints.push('上行体积主要来自：① 完整对话历史 ② 工具(tools) JSON Schema ③ 系统提示。会话越长这条请求越大。');
+    if (req.req_size > 200 * 1024) out.hints.push('⚠️ 单次 >200KB，多半是历史 + 工具描述累积造成。新开会话可显著降低。');
+    if (tools.length > 10) out.hints.push(`⚠️ 工具数量 ${tools.length} 个偏多，每次都要全量重传，可考虑减少 MCP / 关闭不用的工具。`);
+    return out;
+  }
+
+  // ---------- 2. Embedding ----------
+  if (/embedding/.test(path) || (json && (json.input || json.inputs) && /embed/.test(JSON.stringify(json).slice(0,200)))) {
+    out.kind = 'embedding';
+    out.title = '向量化（Embedding）';
+    const inputs = json?.input ?? json?.inputs ?? json?.texts ?? [];
+    const arr = Array.isArray(inputs) ? inputs : [inputs];
+    const totalLen = deepStrLen(arr);
+    out.summary = `把代码片段/文本送去做向量化，通常用于「代码库索引」。这次上行 ${reqKB} KB，包含 ${arr.length} 个文本片段。`;
+    out.bullets.push(`模型: <code>${escapeHtml(json?.model || '(未指定)')}</code>`);
+    out.bullets.push(`输入数量: <b>${arr.length}</b> 段 · 累计字符 ${totalLen.toLocaleString()}`);
+    if (arr[0]) {
+      const s = typeof arr[0] === 'string' ? arr[0] : JSON.stringify(arr[0]);
+      out.bullets.push(`首段预览: <span class="ip">${escapeHtml(s.slice(0, 120))}${s.length>120?'…':''}</span>`);
+    }
+    out.hints.push('Embedding 通常发生在：项目首次打开 / 切分支 / 大批量改文件后。属于一次性密集流量，跑完会停。');
+    out.hints.push('如不需要全局代码搜索，可在 IDE 设置里关闭代码库索引功能来彻底消除这类流量。');
+    return out;
+  }
+
+  // ---------- 3. 代码补全 / Inline completion ----------
+  if (/\/(completion|completions|copilot)/.test(path) && !isChat) {
+    out.kind = 'completion';
+    out.title = '代码补全';
+    out.summary = `IDE 触发的补全/Inline Completion 请求，上行 ${reqKB} KB（包含光标附近代码上下文）。`;
+    if (json?.prompt) {
+      const p = String(json.prompt);
+      out.bullets.push(`prompt 长度: ${p.length} 字符`);
+      out.bullets.push(`prompt 预览: <span class="ip">${escapeHtml(p.slice(0,200))}…</span>`);
+    }
+    out.hints.push('打字时会高频触发，单次小但累计可观；可在设置里调高补全防抖时间。');
+    return out;
+  }
+
+  // ---------- 4. 遥测 / 埋点 ----------
+  if (/(telemetry|metric|event|analytics|stat|track|beacon|log|audit)/.test(path)
+      || host.includes('telemetry') || host.includes('analytics')) {
+    out.kind = 'telemetry';
+    out.title = '遥测 / 埋点';
+    out.summary = `IDE/插件 上报的使用行为统计或指标，单次 ${reqKB} KB。`;
+    if (json) {
+      const keys = Object.keys(json).slice(0, 8);
+      out.bullets.push(`字段: ${keys.map(k => `<code>${escapeHtml(k)}</code>`).join(', ')}`);
+    }
+    out.hints.push('遥测一般体积小但频率高；介意可在设置里关闭 Telemetry。');
+    return out;
+  }
+
+  // ---------- 5. Sentry / 错误上报 ----------
+  if (host.includes('sentry') || /\/(envelope|store|api\/\d+\/envelope)/.test(path)) {
+    out.kind = 'sentry';
+    out.title = 'Sentry 错误/性能上报';
+    out.summary = `Sentry 上报：异常堆栈 / 性能 trace / breadcrumb，上行 ${reqKB} KB。`;
+    out.hints.push('体积变大通常意味着捕获到了异常或慢操作。可在 IDE 设置里关闭 crash report。');
+    return out;
+  }
+
+  // ---------- 6. 鉴权 / Token / Login ----------
+  if (/(login|token|auth|oauth|sso|refresh|session|signin)/.test(path)) {
+    out.kind = 'auth';
+    out.title = '鉴权 / 登录';
+    out.summary = `登录或刷新访问凭据。一般体积小。`;
+    out.hints.push('如果频繁出现，说明 token 过期周期较短；非异常。');
+    return out;
+  }
+
+  // ---------- 7. 索引 / 代码库同步 ----------
+  if (/(index|repo|codebase|workspace|sync|project|files\/upload|snippet)/.test(path)) {
+    out.kind = 'index';
+    out.title = '代码库索引 / 同步';
+    out.summary = `把代码内容（或元数据）同步到服务端，常见于代码库索引、AI 上下文同步。上行 ${reqKB} KB。`;
+    out.hints.push('看 path 关键字推断：含 `upload`/`files` 多半在传代码片段；含 `metadata`/`tree` 是结构信息。');
+    out.hints.push('首次打开项目 / 大量改动后会有这类批量请求。');
+    return out;
+  }
+
+  // ---------- 8. IDE 自身（VSCode marketplace、扩展、心跳等） ----------
+  if (host.includes('marketplace') || host.includes('vscode') || host.includes('jetbrains')
+      || /\/(heartbeat|ping|keepalive|version|update|extensions?)/.test(path)) {
+    out.kind = 'ide';
+    out.title = 'IDE 自身（市场/更新/心跳）';
+    out.summary = `IDE 主体或扩展市场的请求，与 AI 功能无关。`;
+    return out;
+  }
+
+  // ---------- 9. 兜底 ----------
+  out.title = '通用 HTTP 请求';
+  out.summary = `${req.method} 请求，上行 ${reqKB} KB。未识别为已知 AI/IDE 接口模式。`;
+  if (json) {
+    const keys = Object.keys(json).slice(0, 10);
+    out.bullets.push(`Body 顶层字段: ${keys.map(k => `<code>${escapeHtml(k)}</code>`).join(', ')}`);
+  }
+  if (ct.includes('multipart')) {
+    out.kind = 'index';
+    out.title = '文件上传（multipart）';
+    out.summary = `multipart/form-data 上传，可能在传文件。Body 体大概率是文件内容。`;
+  }
+  if (ct.includes('octet-stream') || ct.includes('protobuf') || ct.includes('grpc')) {
+    out.summary += ' 内容是二进制（protobuf/octet-stream），文本预览意义不大。';
+  }
+  return out;
+}
+
+const KIND_META = {
+  'llm-chat':   { color: '#58a6ff', label: '🗣 LLM 对话' },
+  'llm-stream': { color: '#58a6ff', label: '🗣 LLM 对话（流）' },
+  'embedding':  { color: '#3fb950', label: '🧮 Embedding' },
+  'completion': { color: '#3fb950', label: '⌨️ 代码补全' },
+  'telemetry':  { color: '#8b949e', label: '📊 遥测埋点' },
+  'sentry':     { color: '#f85149', label: '🐞 Sentry 上报' },
+  'auth':       { color: '#d29922', label: '🔑 鉴权' },
+  'index':      { color: '#d29922', label: '📦 索引/同步' },
+  'ide':        { color: '#8b949e', label: '🛠 IDE 自身' },
+  'unknown':    { color: '#8b949e', label: '❓ 通用 HTTP' },
+};
+
+function renderInterpretation(req) {
+  const itp = interpret(req);
+  const meta = KIND_META[itp.kind] || KIND_META.unknown;
+  const bullets = itp.bullets.length
+    ? `<ul style="margin:6px 0 0 0; padding-left:18px; line-height:1.8">${itp.bullets.map(b => `<li>${b}</li>`).join('')}</ul>`
+    : '';
+  const hints = itp.hints.length
+    ? `<div style="margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(88,166,255,0.06);border-left:3px solid ${meta.color}">
+         ${itp.hints.map(h => `<div style="margin:2px 0">💡 ${h}</div>`).join('')}
+       </div>`
+    : '';
+  return `
+    <div style="border:1px solid var(--border); border-left:3px solid ${meta.color};
+                background:var(--panel-2); border-radius:6px; padding:10px 14px; margin-bottom:14px">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px">
+        <span style="color:${meta.color}; font-weight:600; font-size:13px">${meta.label}</span>
+        <span style="color:var(--muted)">·</span>
+        <span style="color:var(--text)">${escapeHtml(itp.title)}</span>
+      </div>
+      <div style="color:var(--muted); font-size:12px; line-height:1.6">${itp.summary}</div>
+      ${bullets}
+      ${hints}
+    </div>
+  `;
+}
+
+function openDrawer(id) {
+  const r = reqs.find(x => x.id === id);
+  if (!r) return;
+  drawer.dataset.id = id;
+  document.getElementById('drw-method').className = 'pill method-' + r.method;
+  document.getElementById('drw-method').textContent = r.method;
+  document.getElementById('drw-status').className = 'pill status-' + Math.floor((r.status||0)/100);
+  document.getElementById('drw-status').textContent = r.status ?? '-';
+
+  const headers = Object.entries(r.req_headers || {})
+    .map(([k, v]) => `${k}: ${v}`).join('\n');
+  const body = tryPrettyJSON(r.req_body_preview || '');
+
+  document.getElementById('drw-body').innerHTML = `
+    ${renderInterpretation(r)}
+
+    <div class="kv">
+      <div class="k">URL</div><div class="v"><code>${escapeHtml(r.url)}</code></div>
+      <div class="k">时间</div><div class="v">${timeStr(r.ts)}</div>
+      <div class="k">耗时</div><div class="v">${r.duration_ms == null ? '-' : r.duration_ms + ' ms'}</div>
+      <div class="k">请求体大小</div><div class="v">${fmtBytes(r.req_size)} <span class="ip">(预览前 ${Math.min(r.req_size, 4096)} B)</span></div>
+      <div class="k">响应体大小</div><div class="v">${fmtBytes(r.resp_size)}</div>
+      <div class="k">Content-Type</div><div class="v">req: ${escapeHtml(r.req_content_type || '-')} · resp: ${escapeHtml(r.resp_content_type || '-')}</div>
+    </div>
+
+    <h3>请求 Headers（已脱敏 Authorization/Cookie）</h3>
+    <pre class="code">${escapeHtml(headers || '(空)')}</pre>
+
+    <h3>请求 Body 预览</h3>
+    <pre class="code">${escapeHtml(body || '(空 / 非文本)')}</pre>
+  `;
+  drawer.classList.add('open');
+  backdrop.classList.add('open');
+}
+
+// ============================================================
+// 搜索 / 导出 / 清空 / 复制 cURL
+// ============================================================
+let _searchKw = '';
+const searchEl = document.getElementById('req-search');
+searchEl.addEventListener('input', () => {
+  _searchKw = searchEl.value.trim().toLowerCase();
+  renderProxyTable();
+});
+
+// 复用 renderProxyTable 时按 _searchKw 过滤
+const _origRenderProxyTable = renderProxyTable;
+renderProxyTable = function() {
+  if (!_searchKw) return _origRenderProxyTable();
+  // 临时把 reqs 过滤后赋回去渲染（避免大改原函数）
+  const all = reqs.slice();
+  const filtered = all.filter(r => {
+    const itp = interpret(r);
+    const blob = `${r.host} ${r.path} ${r.method} ${r.url} ${itp.title} ${itp.kind}`.toLowerCase();
+    return blob.includes(_searchKw);
+  });
+  // 用 splice 临时替换 reqs，让原函数无感
+  reqs.length = 0;
+  reqs.push(...filtered);
+  _origRenderProxyTable();
+  reqs.length = 0;
+  reqs.push(...all);
+};
+
+function getCurrentList() {
+  // 与表格展示一致的过滤逻辑
+  if (!_searchKw) return reqs.slice();
+  return reqs.filter(r => {
+    const itp = interpret(r);
+    const blob = `${r.host} ${r.path} ${r.method} ${r.url} ${itp.title} ${itp.kind}`.toLowerCase();
+    return blob.includes(_searchKw);
+  });
+}
+
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime || 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 0);
+}
+
+function tsForFilename() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+document.getElementById('btn-export-ndjson').addEventListener('click', () => {
+  const list = getCurrentList();
+  if (!list.length) return alert('当前列表为空');
+  const lines = list.map(r => {
+    const itp = interpret(r);
+    return JSON.stringify({ ...r, _interpretation: { kind: itp.kind, title: itp.title } });
+  });
+  downloadFile(`cbm_requests_${tsForFilename()}.ndjson`, lines.join('\n') + '\n', 'application/x-ndjson');
+});
+
+document.getElementById('btn-export-csv').addEventListener('click', () => {
+  const list = getCurrentList();
+  if (!list.length) return alert('当前列表为空');
+  const cols = ['ts_iso', 'method', 'status', 'kind', 'title', 'host', 'path', 'query',
+                'req_size', 'resp_size', 'duration_ms', 'req_content_type', 'resp_content_type', 'url'];
+  const esc = v => {
+    if (v == null) return '';
+    const s = String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const rows = list.map(r => {
+    const itp = interpret(r);
+    return cols.map(c => {
+      if (c === 'ts_iso') return esc(new Date((r.ts || 0) * 1000).toISOString());
+      if (c === 'kind') return esc(itp.kind);
+      if (c === 'title') return esc(itp.title);
+      return esc(r[c]);
+    }).join(',');
+  });
+  // BOM + \r\n 让 Excel 直接识别中文
+  const csv = '\ufeff' + cols.join(',') + '\r\n' + rows.join('\r\n') + '\r\n';
+  downloadFile(`cbm_requests_${tsForFilename()}.csv`, csv, 'text/csv;charset=utf-8');
+});
+
+document.getElementById('btn-clear-list').addEventListener('click', () => {
+  if (!reqs.length) return;
+  if (!confirm(`清空 ${reqs.length} 条本地缓存？（磁盘日志 /tmp/cbm_requests.ndjson 不受影响）`)) return;
+  reqs.length = 0;
+  renderProxyTable();
+});
+
+function buildCurl(r) {
+  // 单引号转义：用 '\'' 替代单引号
+  const sq = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const parts = [`curl ${sq(r.url)}`, `  -X ${r.method || 'GET'}`];
+  for (const [k, v] of Object.entries(r.req_headers || {})) {
+    parts.push(`  -H ${sq(k + ': ' + v)}`);
+  }
+  if (r.req_body_preview && /^(POST|PUT|PATCH|DELETE)$/i.test(r.method)) {
+    const isJson = (r.req_content_type || '').toLowerCase().includes('json');
+    parts.push(`  --data-raw ${sq(r.req_body_preview)}`);
+    if (r.req_size > 4096) {
+      parts.push('  # ⚠️ Body 仅前 4KB 预览，原始大小 ' + r.req_size + ' B');
+    }
+    if (isJson && !r.req_headers?.['Content-Type'] && !r.req_headers?.['content-type']) {
+      // 自动补一行
+    }
+  }
+  return parts.join(' \\\n');
+}
+
+document.getElementById('drw-copy-curl').addEventListener('click', async () => {
+  const id = drawer.dataset.id;
+  if (!id) return;
+  const r = reqs.find(x => x.id == id);
+  if (!r) return alert('记录已不在缓存中');
+  const cmd = buildCurl(r);
+  try {
+    await navigator.clipboard.writeText(cmd);
+    const btn = document.getElementById('drw-copy-curl');
+    const orig = btn.textContent;
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => btn.textContent = orig, 1500);
+  } catch {
+    // 兜底：弹一个可见的 textarea 让用户手动复制
+    const ta = document.createElement('textarea');
+    ta.value = cmd;
+    Object.assign(ta.style, { position:'fixed', top:'10%', left:'10%', width:'80%', height:'70%', zIndex:9999 });
+    document.body.appendChild(ta);
+    ta.select();
+    alert('请按 Cmd+C 复制，然后点确定');
+    document.body.removeChild(ta);
+  }
+});
+</script>
+</body>
+</html>
