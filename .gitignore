@@ -40,3 +40,11 @@ cbm_requests_*.csv
 .env
 .env.local
 secrets.*
+
+# Word 临时锁文件（Word 打开时自动产生）
+~$*.docx
+~$*.doc
+
+# 工作过程的 docx 草稿（按需入库即可，默认不追踪）
+CodeBuddy客户现场调研计划.docx
+CodeBuddy客户现场调研计划_v2.docx

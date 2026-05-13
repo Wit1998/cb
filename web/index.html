@@ -112,6 +112,61 @@
     tr:hover td { background: var(--panel-2); }
     tr.clickable { cursor: pointer; }
     .table-wrap { overflow: auto; flex: 1; min-height: 0; }
+
+    /* 请求列表表格：固定列宽，path 自动截断 */
+    table.proxy-req-tbl { table-layout: fixed; width: 100%; }
+    table.proxy-req-tbl td,
+    table.proxy-req-tbl th {
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    table.proxy-req-tbl td.path-cell {
+      font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+    }
+    /* 悬停时把整条 path 完整露出来（用浮层覆盖） */
+    table.proxy-req-tbl tr:hover td.path-cell {
+      position: relative;
+    }
+    table.proxy-req-tbl tr:hover td.path-cell:hover::after {
+      content: attr(data-full);
+      position: absolute; left: 0; top: 50%;
+      transform: translateY(-50%);
+      background: var(--panel); color: var(--text);
+      border: 1px solid var(--accent); border-radius: 4px;
+      padding: 4px 8px; z-index: 5;
+      max-width: 720px; white-space: normal; word-break: break-all;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+      font-size: 11.5px;
+    }
+
+    /* 列头排序 */
+    table.proxy-req-tbl th.sortable {
+      cursor: pointer; user-select: none; position: sticky; top: 0;
+    }
+    table.proxy-req-tbl th.sortable:hover { color: var(--accent); }
+    table.proxy-req-tbl th.sortable::after {
+      content: ''; display: inline-block; width: 0; height: 0; margin-left: 4px;
+      border-left: 4px solid transparent; border-right: 4px solid transparent;
+      opacity: 0.3;
+    }
+    table.proxy-req-tbl th.sortable.asc::after  {
+      border-bottom: 5px solid var(--accent); opacity: 1;
+    }
+    table.proxy-req-tbl th.sortable.desc::after {
+      border-top: 5px solid var(--accent); opacity: 1;
+    }
+
+    /* 筛选 chip */
+    .chip {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 8px; border-radius: 10px; cursor: pointer;
+      background: var(--panel); border: 1px solid var(--border);
+      color: var(--muted); font-size: 11px; user-select: none;
+    }
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+    .chip.active {
+      background: rgba(88,166,255,0.18); color: var(--accent);
+      border-color: var(--accent);
+    }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .pname { color: var(--accent); }
     .sni { color: var(--good); }
@@ -348,7 +403,7 @@
       <div class="card">
         <h2>
           请求列表（实时 · 点行查看请求体）
-          <span style="margin-left:auto; display:flex; gap:6px">
+          <span style="margin-left:auto; display:flex; gap:6px; align-items:center">
             <input id="req-search" placeholder="搜索 host / path / 类型…"
                    style="background:var(--panel-2); color:var(--text); border:1px solid var(--border);
                           border-radius:6px; padding:3px 8px; font-size:11px; width:180px; outline:none" />
@@ -357,24 +412,64 @@
             <button id="btn-clear-list" title="清空当前页面缓存（不影响磁盘日志）">清空</button>
           </span>
         </h2>
+
+        <!-- 筛选栏 -->
+        <div class="req-filter-bar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+             padding:6px 8px; margin-bottom:6px; background:var(--panel-2); border-radius:6px; font-size:11px;">
+          <span class="ip">筛选:</span>
+          <span id="filter-kinds" style="display:flex; gap:4px; flex-wrap:wrap"></span>
+          <span style="width:1px; height:14px; background:var(--border)"></span>
+          <span id="filter-methods" style="display:flex; gap:4px"></span>
+          <span style="width:1px; height:14px; background:var(--border)"></span>
+          <label style="display:flex; align-items:center; gap:4px; color:var(--muted)">
+            上行 ≥
+            <input id="filter-min-up" type="number" min="0" step="1024" placeholder="0"
+                   style="background:var(--panel); color:var(--text); border:1px solid var(--border);
+                          border-radius:4px; padding:2px 6px; font-size:11px; width:80px; outline:none" />
+            <select id="filter-min-up-unit" style="background:var(--panel); color:var(--text);
+                    border:1px solid var(--border); border-radius:4px; font-size:11px; padding:2px 4px">
+              <option value="1">B</option>
+              <option value="1024" selected>KB</option>
+              <option value="1048576">MB</option>
+            </select>
+          </label>
+          <span style="width:1px; height:14px; background:var(--border)"></span>
+          <label style="display:flex; align-items:center; gap:4px; color:var(--muted); cursor:pointer">
+            <input id="filter-error-only" type="checkbox" /> 只看 4xx/5xx
+          </label>
+          <span style="margin-left:auto; color:var(--muted)" id="filter-summary">显示 0 / 0 条</span>
+          <button id="btn-reset-filter" style="font-size:11px; padding:2px 8px">重置</button>
+        </div>
+
         <div class="table-wrap">
-          <table>
+          <table class="proxy-req-tbl">
+            <colgroup>
+              <col style="width:60px">    <!-- 时间 -->
+              <col style="width:54px">    <!-- 方法 -->
+              <col style="width:44px">    <!-- 状态 -->
+              <col style="width:120px">   <!-- 类型 -->
+              <col style="width:200px">   <!-- Host -->
+              <col>                       <!-- Path 吃剩余 -->
+              <col style="width:74px">    <!-- 上行 -->
+              <col style="width:70px">    <!-- 下行 -->
+              <col style="width:62px">    <!-- 耗时 -->
+            </colgroup>
             <thead>
               <tr>
-                <th style="width:70px">时间</th>
-                <th>方法</th>
-                <th>状态</th>
-                <th>类型</th>
-                <th>Host</th>
-                <th>Path</th>
-                <th class="num">上行</th>
-                <th class="num">下行</th>
-                <th class="num">耗时</th>
+                <th class="sortable" data-sort="ts">时间</th>
+                <th class="sortable" data-sort="method">方法</th>
+                <th class="sortable" data-sort="status">状态</th>
+                <th class="sortable" data-sort="kind">类型</th>
+                <th class="sortable" data-sort="host">Host</th>
+                <th class="sortable" data-sort="path">Path</th>
+                <th class="sortable num" data-sort="req_size">上行</th>
+                <th class="sortable num" data-sort="resp_size">下行</th>
+                <th class="sortable num" data-sort="duration_ms">耗时</th>
               </tr>
             </thead>
             <tbody id="tbl-proxy-req">
               <tr><td colspan="9"><div class="empty" id="proxy-empty">
-                启动代理后，把 IDE 的 HTTP 代理设为 <code>http://127.0.0.1:8080</code>，
+                启动代理后，把 IDE 的 HTTP 代理设为 <code>http://127.0.0.1:8090</code>，
                 并信任 mitmproxy 根证书 <code>~/.mitmproxy/mitmproxy-ca-cert.pem</code> 后即可看到请求。
               </div></td></tr>
             </tbody>
@@ -582,7 +677,7 @@ function renderProxyTable() {
   const tbody = document.getElementById('tbl-proxy-req');
   if (!reqs.length) {
     tbody.innerHTML = `<tr><td colspan="9"><div class="empty" id="proxy-empty">
-      启动代理后，把 IDE 的 HTTP 代理设为 <code>http://127.0.0.1:8080</code>，
+      启动代理后，把 IDE 的 HTTP 代理设为 <code>http://127.0.0.1:8090</code>，
       并信任 mitmproxy 根证书 <code>~/.mitmproxy/mitmproxy-ca-cert.pem</code> 后即可看到请求。
     </div></td></tr>`;
     return;
@@ -595,12 +690,12 @@ function renderProxyTable() {
     const kindTag = `<span class="pill" style="color:${meta.color};border:1px solid ${meta.color}33;background:${meta.color}14">${meta.label}</span>`;
     return `
     <tr class="clickable" data-id="${r.id}">
-      <td class="ip">${timeStr(r.ts)}</td>
+      <td class="ip" title="${timeStr(r.ts)}">${timeStr(r.ts)}</td>
       <td>${methodPill(r.method)}</td>
       <td>${statusPill(r.status)}</td>
       <td>${kindTag}</td>
-      <td class="sni">${escapeHtml(r.host)}</td>
-      <td class="path" title="${escapeHtml(r.url)}">${escapeHtml(r.path)}${r.query ? '<span class="ip">?…</span>' : ''}</td>
+      <td class="sni" title="${escapeHtml(r.host)}">${escapeHtml(r.host)}</td>
+      <td class="path-cell" data-full="${escapeHtml((r.path||'') + (r.query?'?'+r.query:''))}" title="${escapeHtml(r.url)}">${escapeHtml(r.path)}${r.query ? '<span class="ip">?…</span>' : ''}</td>
       <td class="num">${fmtBytes(r.req_size)}${r.req_size > 100*1024 ? ' <span class="pill hot">BIG</span>' : ''}</td>
       <td class="num">${fmtBytes(r.resp_size)}</td>
       <td class="num">${r.duration_ms == null ? '-' : r.duration_ms + ' ms'}</td>
@@ -1032,43 +1127,218 @@ function openDrawer(id) {
 }
 
 // ============================================================
-// 搜索 / 导出 / 清空 / 复制 cURL
+// 筛选 / 排序 / 搜索 / 导出 / 清空 / 复制 cURL
 // ============================================================
-let _searchKw = '';
+
+// --- 状态 ---
+const _filter = {
+  search: '',                     // 自由文本搜索
+  kinds: new Set(),               // 选中的类型；空 = 不过滤
+  methods: new Set(),             // 选中的方法
+  minUp: 0,                       // 最小上行字节
+  errorOnly: false,               // 仅 4xx/5xx
+};
+const _sort = { key: 'ts', dir: 'desc' }; // 默认按时间倒序（保持原来"最新在上"）
+
+// --- DOM 引用 ---
 const searchEl = document.getElementById('req-search');
+const minUpEl = document.getElementById('filter-min-up');
+const minUpUnitEl = document.getElementById('filter-min-up-unit');
+const errorOnlyEl = document.getElementById('filter-error-only');
+const filterKindsEl = document.getElementById('filter-kinds');
+const filterMethodsEl = document.getElementById('filter-methods');
+const filterSummaryEl = document.getElementById('filter-summary');
+
+// --- pipeline ---
+function getFilteredSortedList() {
+  let list = reqs.slice();
+
+  // search
+  const kw = _filter.search;
+  if (kw) {
+    list = list.filter(r => {
+      const itp = interpret(r);
+      const blob = `${r.host} ${r.path} ${r.method} ${r.url} ${itp.title} ${itp.kind}`.toLowerCase();
+      return blob.includes(kw);
+    });
+  }
+
+  // kinds
+  if (_filter.kinds.size) {
+    list = list.filter(r => _filter.kinds.has(interpret(r).kind));
+  }
+
+  // methods
+  if (_filter.methods.size) {
+    list = list.filter(r => _filter.methods.has(r.method));
+  }
+
+  // min upload
+  if (_filter.minUp > 0) {
+    list = list.filter(r => (r.req_size || 0) >= _filter.minUp);
+  }
+
+  // error only
+  if (_filter.errorOnly) {
+    list = list.filter(r => r.status != null && r.status >= 400);
+  }
+
+  // sort
+  const k = _sort.key, dir = _sort.dir === 'asc' ? 1 : -1;
+  const accessor = r => {
+    if (k === 'kind') return interpret(r).kind;
+    if (k === 'path') return r.path || '';
+    if (k === 'host') return r.host || '';
+    if (k === 'method') return r.method || '';
+    return r[k] ?? 0;
+  };
+  list.sort((a, b) => {
+    const va = accessor(a), vb = accessor(b);
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+    return String(va).localeCompare(String(vb)) * dir;
+  });
+
+  return list;
+}
+
+// --- 渲染：替换原 renderProxyTable，实现真正的 filter+sort ---
+const _origRenderProxyTable = renderProxyTable;
+renderProxyTable = function () {
+  const filtered = getFilteredSortedList();
+  const all = reqs.slice();
+  reqs.length = 0;
+  reqs.push(...filtered);
+  // 暂时关掉 _origRenderProxyTable 内部的"自动倒序最新300条"，改为我们已经排好序的 slice
+  const noopReverse = filtered.slice(0, 300);
+  // 直接渲染
+  const tbody = document.getElementById('tbl-proxy-req');
+  if (!noopReverse.length) {
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty">无匹配请求（试试调整筛选 / 重置）</div></td></tr>`;
+  } else {
+    tbody.innerHTML = noopReverse.map(r => {
+      const itp = interpret(r);
+      const meta = KIND_META[itp.kind] || KIND_META.unknown;
+      const kindTag = `<span class="pill" style="color:${meta.color};border:1px solid ${meta.color}33;background:${meta.color}14">${meta.label}</span>`;
+      return `
+      <tr class="clickable" data-id="${r.id}">
+        <td class="ip" title="${timeStr(r.ts)}">${timeStr(r.ts)}</td>
+        <td>${methodPill(r.method)}</td>
+        <td>${statusPill(r.status)}</td>
+        <td>${kindTag}</td>
+        <td class="sni" title="${escapeHtml(r.host)}">${escapeHtml(r.host)}</td>
+        <td class="path-cell" data-full="${escapeHtml((r.path||'') + (r.query?'?'+r.query:''))}" title="${escapeHtml(r.url)}">${escapeHtml(r.path)}${r.query ? '<span class="ip">?…</span>' : ''}</td>
+        <td class="num">${fmtBytes(r.req_size)}${r.req_size > 100*1024 ? ' <span class="pill hot">BIG</span>' : ''}</td>
+        <td class="num">${fmtBytes(r.resp_size)}</td>
+        <td class="num">${r.duration_ms == null ? '-' : r.duration_ms + ' ms'}</td>
+      </tr>
+      `;
+    }).join('');
+    tbody.querySelectorAll('tr.clickable').forEach(tr => {
+      tr.addEventListener('click', () => openDrawer(+tr.dataset.id));
+    });
+  }
+  reqs.length = 0;
+  reqs.push(...all);
+
+  // 同步 filter chips、汇总、排序箭头
+  syncFilterChips();
+  filterSummaryEl.textContent = `显示 ${filtered.length} / ${reqs.length} 条`;
+  document.querySelectorAll('table.proxy-req-tbl th.sortable').forEach(th => {
+    th.classList.toggle('asc',  th.dataset.sort === _sort.key && _sort.dir === 'asc');
+    th.classList.toggle('desc', th.dataset.sort === _sort.key && _sort.dir === 'desc');
+  });
+};
+
+// 导出时也用筛选+排序后的列表
+function getCurrentList() {
+  return getFilteredSortedList();
+}
+
+// --- 列头排序点击 ---
+document.querySelectorAll('table.proxy-req-tbl th.sortable').forEach(th => {
+  th.addEventListener('click', () => {
+    const key = th.dataset.sort;
+    if (_sort.key === key) {
+      _sort.dir = _sort.dir === 'desc' ? 'asc' : 'desc';
+    } else {
+      _sort.key = key;
+      // 数字列默认降序、文本列默认升序
+      _sort.dir = ['ts', 'req_size', 'resp_size', 'duration_ms', 'status'].includes(key) ? 'desc' : 'asc';
+    }
+    renderProxyTable();
+  });
+});
+
+// --- 搜索 ---
 searchEl.addEventListener('input', () => {
-  _searchKw = searchEl.value.trim().toLowerCase();
+  _filter.search = searchEl.value.trim().toLowerCase();
   renderProxyTable();
 });
 
-// 复用 renderProxyTable 时按 _searchKw 过滤
-const _origRenderProxyTable = renderProxyTable;
-renderProxyTable = function() {
-  if (!_searchKw) return _origRenderProxyTable();
-  // 临时把 reqs 过滤后赋回去渲染（避免大改原函数）
-  const all = reqs.slice();
-  const filtered = all.filter(r => {
-    const itp = interpret(r);
-    const blob = `${r.host} ${r.path} ${r.method} ${r.url} ${itp.title} ${itp.kind}`.toLowerCase();
-    return blob.includes(_searchKw);
-  });
-  // 用 splice 临时替换 reqs，让原函数无感
-  reqs.length = 0;
-  reqs.push(...filtered);
-  _origRenderProxyTable();
-  reqs.length = 0;
-  reqs.push(...all);
-};
-
-function getCurrentList() {
-  // 与表格展示一致的过滤逻辑
-  if (!_searchKw) return reqs.slice();
-  return reqs.filter(r => {
-    const itp = interpret(r);
-    const blob = `${r.host} ${r.path} ${r.method} ${r.url} ${itp.title} ${itp.kind}`.toLowerCase();
-    return blob.includes(_searchKw);
+// --- 类型 chip：动态渲染（基于已知 KIND_META）---
+function buildKindChips() {
+  filterKindsEl.innerHTML = Object.entries(KIND_META).map(([k, m]) => `
+    <span class="chip" data-kind="${k}" style="border-color:${m.color}33">${m.label}</span>
+  `).join('');
+  filterKindsEl.querySelectorAll('.chip').forEach(el => {
+    el.addEventListener('click', () => {
+      const k = el.dataset.kind;
+      if (_filter.kinds.has(k)) _filter.kinds.delete(k); else _filter.kinds.add(k);
+      renderProxyTable();
+    });
   });
 }
+buildKindChips();
+
+// --- 方法 chip ---
+function buildMethodChips() {
+  ['GET','POST','PUT','PATCH','DELETE'].forEach(m => {
+    const el = document.createElement('span');
+    el.className = 'chip'; el.dataset.method = m; el.textContent = m;
+    el.addEventListener('click', () => {
+      if (_filter.methods.has(m)) _filter.methods.delete(m); else _filter.methods.add(m);
+      renderProxyTable();
+    });
+    filterMethodsEl.appendChild(el);
+  });
+}
+buildMethodChips();
+
+function syncFilterChips() {
+  filterKindsEl.querySelectorAll('.chip').forEach(el => {
+    el.classList.toggle('active', _filter.kinds.has(el.dataset.kind));
+  });
+  filterMethodsEl.querySelectorAll('.chip').forEach(el => {
+    el.classList.toggle('active', _filter.methods.has(el.dataset.method));
+  });
+  errorOnlyEl.checked = _filter.errorOnly;
+}
+
+// --- 最小上行 ---
+function recalcMinUp() {
+  const v = parseFloat(minUpEl.value || '0');
+  const unit = parseFloat(minUpUnitEl.value || '1');
+  _filter.minUp = (isNaN(v) ? 0 : v) * unit;
+  renderProxyTable();
+}
+minUpEl.addEventListener('input', recalcMinUp);
+minUpUnitEl.addEventListener('change', recalcMinUp);
+
+// --- 仅错误 ---
+errorOnlyEl.addEventListener('change', () => {
+  _filter.errorOnly = errorOnlyEl.checked;
+  renderProxyTable();
+});
+
+// --- 重置 ---
+document.getElementById('btn-reset-filter').addEventListener('click', () => {
+  _filter.search = ''; _filter.kinds.clear(); _filter.methods.clear();
+  _filter.minUp = 0; _filter.errorOnly = false;
+  searchEl.value = ''; minUpEl.value = ''; errorOnlyEl.checked = false;
+  renderProxyTable();
+});
 
 function downloadFile(filename, content, mime) {
   const blob = new Blob([content], { type: mime || 'application/octet-stream' });
