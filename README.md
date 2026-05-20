@@ -12,12 +12,25 @@ C Wireshark: TCP 层诊断（可选）
 
 ## 🚀 快速开始
 
+### macOS
+
 ```bash
 ./cbm.sh install     # 装依赖（一次）
 ./cbm.sh start       # 启动监控
 ./cbm.sh proxy-start # 启动 mitmproxy
 ./cbm.sh open        # 打开 http://localhost:8765
 ```
+
+### Windows（PowerShell · 等价命令）
+
+```powershell
+.\cbm.ps1 install
+.\cbm.ps1 start
+.\cbm.ps1 proxy-start
+.\cbm.ps1 open
+```
+
+> Windows 详细安装见 [`README_WINDOWS.md`](./README_WINDOWS.md)（含证书信任、IDE 代理、Procmon 替代 fs_usage 等）。
 
 首次还需**手动**两步（脚本会打印指引）：
 
