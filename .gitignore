@@ -49,3 +49,12 @@ secrets.*
 CodeBuddy客户现场调研计划.docx
 CodeBuddy客户现场调研计划_v2.docx
 CodeBuddy现场抓包方案_客户版.docx
+
+# Playwright e2e（临时任务遗留，不属于本项目）
+e2e-test.spec.js
+playwright.config.js
+package.json
+package-lock.json
+node_modules/
+screenshots/
+test-results/
